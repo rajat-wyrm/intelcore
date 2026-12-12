@@ -1,7 +1,7 @@
 """
 Unit tests for IntelCore Outreach Automation (`intelcore.outreach`).
-Tests Microsoft Graph OAuth2 token refresh & sendMail dispatch, Outlook SMTP STARTTLS,
-ZeroBounceGate deliverability filtering, SQLite zero-double-send ledger, and batch runner.
+Tests DNS MX provider auto-detection (Private Email, Zoho, M365), SMTP SSL (465) & STARTTLS (587),
+Microsoft Graph OAuth2 token refresh & sendMail dispatch, ZeroBounceGate filtering, and SQLite ledger.
 """
 
 import json
@@ -19,7 +19,10 @@ from intelcore.outreach.campaign_runner import (
     ZeroBounceGate,
 )
 from intelcore.outreach.outlook_graph import OutlookGraphClient
-from intelcore.outreach.smtp_dispatcher import OutlookSmtpClient
+from intelcore.outreach.smtp_dispatcher import (
+    SmtpOutreachClient,
+    resolve_provider_from_mx,
+)
 
 
 class TestOutreachAutomation(unittest.TestCase):
@@ -31,6 +34,22 @@ class TestOutreachAutomation(unittest.TestCase):
 
     def tearDown(self):
         self.tmpdir.cleanup()
+
+    def test_mx_provider_auto_detection(self):
+        pe = resolve_provider_from_mx("example.com", ["mx1.privateemail.com", "mx2.privateemail.com"])
+        self.assertEqual(pe["smtp_host"], "mail.privateemail.com")
+        self.assertEqual(pe["smtp_port"], 465)
+        self.assertTrue(pe["use_ssl"])
+
+        zo = resolve_provider_from_mx("example.in", ["mx.zoho.in"])
+        self.assertEqual(zo["smtp_host"], "smtp.zoho.in")
+        self.assertEqual(zo["smtp_port"], 465)
+        self.assertTrue(zo["use_ssl"])
+
+        ms = resolve_provider_from_mx("corp.com", ["corp-com.mail.protection.outlook.com"])
+        self.assertEqual(ms["smtp_host"], "smtp.office365.com")
+        self.assertEqual(ms["smtp_port"], 587)
+        self.assertFalse(ms["use_ssl"])
 
     def test_zero_bounce_gate_filters_bounces_timeouts_and_catch_all(self):
         gate = ZeroBounceGate(allow_catch_all=False, live_verify_untagged=False)
@@ -44,7 +63,7 @@ class TestOutreachAutomation(unittest.TestCase):
 
     def test_ledger_prevents_double_send_and_honors_suppressions(self):
         self.assertFalse(self.ledger.is_sent("camp1", "tpo@abc.edu"))
-        self.ledger.record_send("camp1", "tpo@abc.edu", "ABC College", "graph", "Hello", "SENT")
+        self.ledger.record_send("camp1", "tpo@abc.edu", "ABC College", "smtp_ssl", "Hello", "SENT")
         self.assertTrue(self.ledger.is_sent("camp1", "tpo@abc.edu"))
         self.assertFalse(self.ledger.is_sent("camp2", "tpo@abc.edu"))
 
@@ -67,7 +86,6 @@ class TestOutreachAutomation(unittest.TestCase):
 
         mock_refresh_resp = MagicMock(status_code=200)
         mock_refresh_resp.json.return_value = {"access_token": "fresh_access", "expires_in": 3600}
-
         mock_send_resp = MagicMock(status_code=202, text="")
 
         with patch("intelcore.outreach.outlook_graph.httpx.Client") as mock_cls:
@@ -77,22 +95,41 @@ class TestOutreachAutomation(unittest.TestCase):
             res = client.send_email("principal@example.edu", "Partnership", "Hello Principal")
             self.assertEqual(res["status"], "SENT")
             self.assertEqual(res["http_status"], 202)
-            # Confirm second POST hit Graph /me/sendMail with refreshed Bearer token
             send_call = mock_http.post.call_args_list[1]
             self.assertTrue(send_call.args[0].endswith("/me/sendMail"))
             self.assertEqual(send_call.kwargs["headers"]["Authorization"], "Bearer fresh_access")
 
-    def test_outlook_smtp_starttls_mocked(self):
-        smtp = OutlookSmtpClient(
+    def test_smtp_ssl_465_and_starttls_587_mocked(self):
+        # Test 465 SSL (Namecheap Private Email / Zoho / Hostinger)
+        ssl_client = SmtpOutreachClient(
+            host="mail.privateemail.com",
+            port=465,
+            username="sender@example.com",
+            password="mailbox-password",
+            use_ssl=True,
+            from_name="Outreach Team",
+        )
+        with patch("intelcore.outreach.smtp_dispatcher.smtplib.SMTP_SSL") as mock_ssl_cls:
+            srv = mock_ssl_cls.return_value.__enter__.return_value
+            res = ssl_client.send_email("tpo@college.edu", "Subject", "Body text")
+            self.assertEqual(res["status"], "SENT")
+            self.assertEqual(res["provider"], "smtp_ssl")
+            srv.login.assert_called_once_with("sender@example.com", "mailbox-password")
+            srv.send_message.assert_called_once()
+
+        # Test 587 STARTTLS
+        tls_client = SmtpOutreachClient(
             host="smtp.office365.com",
             port=587,
             username="sender@example.com",
             password="app-password",
+            use_ssl=False,
         )
         with patch("intelcore.outreach.smtp_dispatcher.smtplib.SMTP") as mock_smtp_cls:
             srv = mock_smtp_cls.return_value.__enter__.return_value
-            res = smtp.send_email("tpo@college.edu", "Subject", "Body text")
+            res = tls_client.send_email("tpo@college.edu", "Subject", "Body text")
             self.assertEqual(res["status"], "SENT")
+            self.assertEqual(res["provider"], "smtp_starttls")
             srv.starttls.assert_called_once()
             srv.login.assert_called_once_with("sender@example.com", "app-password")
             srv.send_message.assert_called_once()
@@ -125,15 +162,14 @@ class TestOutreachAutomation(unittest.TestCase):
         df.to_excel(xlsx_path, sheet_name="Outreach", index=False)
         self.ledger.add_suppression("stop@suppressed.edu")
 
-        mock_graph = MagicMock(spec=OutlookGraphClient)
+        mock_smtp = MagicMock(spec=SmtpOutreachClient)
         runner = OutreachCampaignRunner(
-            provider="graph",
+            provider="smtp",
             ledger=self.ledger,
             gate=ZeroBounceGate(allow_catch_all=False, live_verify_untagged=False),
-            graph_client=mock_graph,
+            smtp_client=mock_smtp,
         )
 
-        # Dry run first
         dry = runner.send_batch(
             input_path=xlsx_path,
             sheet_name="Outreach",
@@ -146,9 +182,8 @@ class TestOutreachAutomation(unittest.TestCase):
         self.assertEqual(dry["would_send"], 1)
         self.assertEqual(dry["skipped_bounced_or_unverified"], 1)
         self.assertEqual(dry["skipped_suppressed"], 1)
-        mock_graph.send_email.assert_not_called()
+        mock_smtp.send_email.assert_not_called()
 
-        # Live run sends once
         live1 = runner.send_batch(
             input_path=xlsx_path,
             sheet_name="Outreach",
@@ -159,9 +194,8 @@ class TestOutreachAutomation(unittest.TestCase):
             delay_range=(0, 0),
         )
         self.assertEqual(live1["sent"], 1)
-        mock_graph.send_email.assert_called_once()
+        mock_smtp.send_email.assert_called_once()
 
-        # Re-running same campaign skips duplicate cleanly
         live2 = runner.send_batch(
             input_path=xlsx_path,
             sheet_name="Outreach",

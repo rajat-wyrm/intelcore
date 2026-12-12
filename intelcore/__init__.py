@@ -13,7 +13,12 @@ from intelcore.pipeline.exporter import MasterExporter
 from intelcore.discovery.searxng_engine import SearxngEngine
 from intelcore.verification.reacher_engine import ReacherEngine
 from intelcore.verification.phone_validator import PhoneValidator
-from intelcore.outreach import OutlookGraphClient, OutlookSmtpClient, OutreachCampaignRunner
+from intelcore.outreach import (
+    OutlookGraphClient,
+    OutlookSmtpClient,
+    OutreachCampaignRunner,
+    SmtpOutreachClient,
+)
 
 __all__ = [
     "MasterDataEngineeringPipeline",
@@ -23,7 +28,8 @@ __all__ = [
     "SearxngEngine",
     "ReacherEngine",
     "PhoneValidator",
-    "OutlookGraphClient",
+    "SmtpOutreachClient",
     "OutlookSmtpClient",
+    "OutlookGraphClient",
     "OutreachCampaignRunner",
 ]

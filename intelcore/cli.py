@@ -11,6 +11,7 @@ Command center for the entire intelligence architecture:
 
 import sys
 import argparse
+import getpass
 import json
 import sqlite3
 import os
@@ -21,7 +22,7 @@ from intelcore.verification.phone_validator import PhoneValidator
 from intelcore.pipeline.orchestrator import IntelCoreOrchestrator
 from intelcore.pipeline.exporter import MasterExporter
 from intelcore.pipeline.daemon import IntelCoreDaemon
-from intelcore.config import AUTHORITATIVE_DB_PATH, DATA_DIR, EXPORTS_DIR, REACHER_RUST_BIN, SEARXNG_ENDPOINT
+from intelcore.config import AUTHORITATIVE_DB_PATH, DATA_DIR, EXPORTS_DIR, REACHER_RUST_BIN, REPO_ROOT, SEARXNG_ENDPOINT
 from intelcore.fabric.quality_fabric import SodaQualityAuditor, OpenRefineClustering
 from intelcore.fabric.knowledge_fabric import KnowledgeGraphEngine
 from intelcore.fabric.compute_fabric import PolarsComputePipeline
@@ -30,7 +31,9 @@ from intelcore.outreach import (
     OutreachCampaignRunner,
     OutreachLedger,
     OutlookGraphClient,
+    SmtpOutreachClient,
     ZeroBounceGate,
+    detect_smtp_settings,
 )
 
 def cmd_full_stack_run(limit: int = 3):
@@ -205,6 +208,50 @@ def cmd_auth_outlook():
     addr = prof.get("mail") or prof.get("userPrincipalName") or "connected"
     print(f"[+] Outlook Graph API authorized cleanly for: {addr}")
 
+def cmd_setup_smtp(email: str, from_name: str, host: str | None, port: int | None):
+    cfg = detect_smtp_settings(email) if (not host or not port) else {}
+    smtp_host = host or cfg["smtp_host"]
+    smtp_port = int(port or cfg["smtp_port"])
+    use_ssl = smtp_port == 465 or bool(cfg.get("use_ssl", False))
+    imap_host = cfg.get("imap_host", smtp_host)
+    print(f"[*] Detected provider: {cfg.get('provider', 'Custom SMTP')} -> {smtp_host}:{smtp_port} ({'SSL' if use_ssl else 'STARTTLS'})")
+    pw = getpass.getpass(f"Enter SMTP/mailbox password for {email} (hidden): ")
+    client = SmtpOutreachClient(host=smtp_host, port=smtp_port, username=email, password=pw, use_ssl=use_ssl, from_name=from_name)
+    auth_res = client.verify_connection()
+    print(f"[+] SMTP authentication succeeded: {auth_res}")
+
+    env_path = os.path.join(REPO_ROOT, ".env")
+    existing = {}
+    if os.path.exists(env_path):
+        with open(env_path, encoding="utf-8") as f:
+            for raw in f:
+                if "=" in raw and not raw.strip().startswith("#"):
+                    k, v = raw.split("=", 1)
+                    existing[k.strip()] = v.strip()
+    existing.update({
+        "INTELCORE_SMTP_HOST": smtp_host,
+        "INTELCORE_SMTP_PORT": str(smtp_port),
+        "INTELCORE_SMTP_SSL": "true" if use_ssl else "false",
+        "INTELCORE_SMTP_USER": email,
+        "INTELCORE_SMTP_PASSWORD": pw,
+        "INTELCORE_SMTP_FROM_NAME": from_name,
+        "INTELCORE_IMAP_HOST": imap_host,
+        "INTELCORE_IMAP_PORT": "993",
+    })
+    with open(env_path, "w", encoding="utf-8") as f:
+        for k, v in existing.items():
+            f.write(f"{k}={v}\n")
+    try:
+        os.chmod(env_path, 0o600)
+    except OSError:
+        pass
+    print(f"[+] Saved local credentials cleanly to {env_path} (chmod 600, git-ignored).")
+
+def cmd_verify_smtp():
+    client = SmtpOutreachClient()
+    res = client.verify_connection()
+    print(json.dumps(res, indent=2))
+
 def cmd_outreach_status(campaign_id: str | None):
     ledger = OutreachLedger()
     print(json.dumps(ledger.get_stats(campaign_id=campaign_id), indent=2))
@@ -266,6 +313,14 @@ def main():
 
     subparsers.add_parser("auth-outlook", help="Authorize Outlook/M365 via Microsoft Graph Device Code OAuth2")
 
+    p_setup_smtp = subparsers.add_parser("setup-smtp", help="Auto-detect mail host via MX, verify password live, and save to .env")
+    p_setup_smtp.add_argument("email", type=str, help="Sender mailbox address (e.g., shivam@uptoskills.com)")
+    p_setup_smtp.add_argument("--from-name", type=str, default="", help="Optional display name in From header")
+    p_setup_smtp.add_argument("--host", type=str, default=None, help="Override SMTP host")
+    p_setup_smtp.add_argument("--port", type=int, default=None, help="Override SMTP port (465 SSL or 587 STARTTLS)")
+
+    subparsers.add_parser("verify-smtp", help="Test live SMTP SSL/STARTTLS login using .env credentials")
+
     p_os = subparsers.add_parser("outreach-status", help="Show sent/failed/suppressed outreach campaign stats")
     p_os.add_argument("--campaign-id", type=str, default=None, help="Optional campaign filter")
 
@@ -273,11 +328,11 @@ def main():
     p_sup.add_argument("target", type=str, help="Email address or domain to suppress")
     p_sup.add_argument("--reason", type=str, default="opt_out", help="Suppression reason")
 
-    p_send = subparsers.add_parser("send-outreach", help="Dispatch zero-bounce gated campaign via Outlook Graph or SMTP")
+    p_send = subparsers.add_parser("send-outreach", help="Dispatch zero-bounce gated campaign via custom SMTP/SSL or Outlook Graph")
     p_send.add_argument("--input", required=True, help="Path to verified Excel (.xlsx) or CSV")
     p_send.add_argument("--sheet", default=None, help="Optional Excel sheet/tab name")
     p_send.add_argument("--campaign-id", required=True, help="Unique campaign ID for zero-duplicate tracking")
-    p_send.add_argument("--provider", choices=["graph", "smtp"], default="graph", help="Outlook transport")
+    p_send.add_argument("--provider", choices=["smtp", "graph"], default="smtp", help="Mail transport (smtp for PrivateEmail/Zoho/Hostinger/M365, graph for Outlook OAuth2)")
     p_send.add_argument("--subject", required=True, help="Subject template (supports {College_Name}, etc.)")
     p_send.add_argument("--body", default="", help="Plain/HTML body template string")
     p_send.add_argument("--body-file", default=None, help="Path to body template file")
@@ -315,6 +370,10 @@ def main():
         cmd_run(args.cycles, args.batch_size)
     elif args.command == "auth-outlook":
         cmd_auth_outlook()
+    elif args.command == "setup-smtp":
+        cmd_setup_smtp(args.email, args.from_name, args.host, args.port)
+    elif args.command == "verify-smtp":
+        cmd_verify_smtp()
     elif args.command == "outreach-status":
         cmd_outreach_status(args.campaign_id)
     elif args.command == "suppress-email":
