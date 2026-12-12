@@ -1,0 +1,47 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+.pytest_cache/
+
+# Environment & Secrets (NEVER commit credentials or tokens)
+.env
+.env.*
+!.env.example
+credentials*.json
+client_secret*.json
+token*.json
+*.pem
+*.key
+
+# Local Data, Caches & Databases
+data/
+exports/
+shards/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.duckdb
+*.duckdb.wal
+*.parquet
+*.ttl
+*.csv
+*.xlsx
+*.xls
+smtp_cache.json
+*.log
+
+# Rust Build Artifacts
+reacher_rs/target/
+
+# Browser & OS Artifacts
+.playwright-mcp/
+.DS_Store
+Thumbs.db
