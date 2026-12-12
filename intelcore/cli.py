@@ -26,6 +26,12 @@ from intelcore.fabric.quality_fabric import SodaQualityAuditor, OpenRefineCluste
 from intelcore.fabric.knowledge_fabric import KnowledgeGraphEngine
 from intelcore.fabric.compute_fabric import PolarsComputePipeline
 from intelcore.pipeline.master_data_engineering_pipeline import MasterDataEngineeringPipeline
+from intelcore.outreach import (
+    OutreachCampaignRunner,
+    OutreachLedger,
+    OutlookGraphClient,
+    ZeroBounceGate,
+)
 
 def cmd_full_stack_run(limit: int = 3):
     print(f"[*] Initializing Full-Stack 150+ Tool Pipeline (Limit: {limit} institutions)...")
@@ -192,6 +198,45 @@ def cmd_run(cycles: int, batch_size: int):
         import time
         time.sleep(25)
 
+def cmd_auth_outlook():
+    client = OutlookGraphClient()
+    client.authenticate_device_code()
+    prof = client.get_profile()
+    addr = prof.get("mail") or prof.get("userPrincipalName") or "connected"
+    print(f"[+] Outlook Graph API authorized cleanly for: {addr}")
+
+def cmd_outreach_status(campaign_id: str | None):
+    ledger = OutreachLedger()
+    print(json.dumps(ledger.get_stats(campaign_id=campaign_id), indent=2))
+
+def cmd_suppress_email(target: str, reason: str):
+    ledger = OutreachLedger()
+    ledger.add_suppression(target, reason=reason)
+    print(f"[+] Added suppression target: {target} ({reason})")
+
+def cmd_send_outreach(args):
+    body_tpl = args.body
+    if args.body_file:
+        with open(args.body_file, encoding="utf-8") as f:
+            body_tpl = f.read()
+    runner = OutreachCampaignRunner(
+        provider=args.provider,
+        gate=ZeroBounceGate(allow_catch_all=args.allow_catch_all, live_verify_untagged=not args.no_live_verify),
+    )
+    res = runner.send_batch(
+        input_path=args.input,
+        sheet_name=args.sheet,
+        campaign_id=args.campaign_id,
+        subject_template=args.subject,
+        body_template=body_tpl,
+        limit=args.limit,
+        dry_run=not args.live,
+        is_html=args.html,
+        delay_range=(args.delay_min, args.delay_max),
+        reply_to=args.reply_to,
+    )
+    print(json.dumps(res, indent=2))
+
 def main():
     parser = argparse.ArgumentParser(description="IntelCore CLI")
     subparsers = parser.add_subparsers(dest="command")
@@ -219,6 +264,32 @@ def main():
     p_run.add_argument("--cycles", type=int, default=1, help="Number of cycles (0 for infinite)")
     p_run.add_argument("--batch-size", type=int, default=6, help="Batch size")
 
+    subparsers.add_parser("auth-outlook", help="Authorize Outlook/M365 via Microsoft Graph Device Code OAuth2")
+
+    p_os = subparsers.add_parser("outreach-status", help="Show sent/failed/suppressed outreach campaign stats")
+    p_os.add_argument("--campaign-id", type=str, default=None, help="Optional campaign filter")
+
+    p_sup = subparsers.add_parser("suppress-email", help="Opt-out an email or domain from future campaigns")
+    p_sup.add_argument("target", type=str, help="Email address or domain to suppress")
+    p_sup.add_argument("--reason", type=str, default="opt_out", help="Suppression reason")
+
+    p_send = subparsers.add_parser("send-outreach", help="Dispatch zero-bounce gated campaign via Outlook Graph or SMTP")
+    p_send.add_argument("--input", required=True, help="Path to verified Excel (.xlsx) or CSV")
+    p_send.add_argument("--sheet", default=None, help="Optional Excel sheet/tab name")
+    p_send.add_argument("--campaign-id", required=True, help="Unique campaign ID for zero-duplicate tracking")
+    p_send.add_argument("--provider", choices=["graph", "smtp"], default="graph", help="Outlook transport")
+    p_send.add_argument("--subject", required=True, help="Subject template (supports {College_Name}, etc.)")
+    p_send.add_argument("--body", default="", help="Plain/HTML body template string")
+    p_send.add_argument("--body-file", default=None, help="Path to body template file")
+    p_send.add_argument("--limit", type=int, default=25, help="Max emails per batch")
+    p_send.add_argument("--live", action="store_true", help="Actually send emails (omit for safe dry-run preview)")
+    p_send.add_argument("--html", action="store_true", help="Treat body as HTML")
+    p_send.add_argument("--allow-catch-all", action="store_true", help="Allow catch-all SMTP domains")
+    p_send.add_argument("--no-live-verify", action="store_true", help="Skip live Reacher check on untagged rows")
+    p_send.add_argument("--delay-min", type=float, default=8.0, help="Min seconds delay between sends")
+    p_send.add_argument("--delay-max", type=float, default=18.0, help="Max seconds delay between sends")
+    p_send.add_argument("--reply-to", default=None, help="Optional Reply-To address")
+
     args = parser.parse_args()
     if args.command == "status":
         cmd_status()
@@ -242,6 +313,14 @@ def main():
         cmd_mine(args.institution_id)
     elif args.command == "run":
         cmd_run(args.cycles, args.batch_size)
+    elif args.command == "auth-outlook":
+        cmd_auth_outlook()
+    elif args.command == "outreach-status":
+        cmd_outreach_status(args.campaign_id)
+    elif args.command == "suppress-email":
+        cmd_suppress_email(args.target, args.reason)
+    elif args.command == "send-outreach":
+        cmd_send_outreach(args)
     else:
         parser.print_help()
 

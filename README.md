@@ -27,7 +27,7 @@ flowchart TD
 
 | Directory / File | Purpose |
 | --- | --- |
-| [`intelcore/`](intelcore/) | Core 20-layer Python package (`discovery`, `crawlers`, `osint`, `documents`, `verification`, `entity_resolution`, `fabric`, `scoring`, `storage`, `orchestration`, `pipeline`, `armies`) |
+| [`intelcore/`](intelcore/) | Core 20-layer Python package (`discovery`, `crawlers`, `osint`, `documents`, `verification`, `entity_resolution`, `fabric`, `outreach`, `scoring`, `storage`, `orchestration`, `pipeline`, `armies`) |
 | [`swarm/`](swarm/) | High-concurrency enrichment, AISHE harvesting, SearXNG domain discovery, forensic phone/landline/email remediation, and SMTP zero-bounce swarm scripts |
 | [`reacher_rs/`](reacher_rs/) | Native Rust live SMTP verification wrapper (`check-if-email-exists`) with JSON stdin/stdout pipeline streaming |
 | [`tests/`](tests/) | Automated unit test suite covering verification, crawlers, NLP/entity linkage, Polars, DuckDB, RDFLib, and full-stack integration |
@@ -41,6 +41,46 @@ flowchart TD
 - **Strict Indian Telecom Sanitization ([`phone_validator.py`](intelcore/verification/phone_validator.py)):** Validates 10-digit cellular numbers against DoT series (`^[6-9]\d{9}$`), isolates STD landlines (`011-`, `0120-`, `0129-`, `0141-`, etc.), rejects dummy/sequential numbers and disguised `+910xx` landline leaks, and formats Excel phone columns as plain `@` text (never scientific notation).
 - **Zero-Fabrication Multi-Source Crawling ([`crawlers/`](intelcore/crawlers/), [`swarm/`](swarm/)):** TLS browser-impersonated crawling (`curl_cffi`), SPA JSON hydration (`__NEXT_DATA__`), PDF prospectus/mandatory-disclosure parsing (`pypdf`), and anti-aggregator / anti-parked-domain guardrails so unverified contacts are left cleanly blank rather than fabricated.
 - **Data Fabric & Entity Resolution ([`fabric/`](intelcore/fabric/), [`entity_resolution/`](intelcore/entity_resolution/)):** Polars SIMD aggregations, DuckDB OLAP analytics, OpenRefine fingerprint clustering, RapidFuzz matching, RDFLib Turtle/SPARQL Knowledge Graph export, and SQLite WAL provenance vault.
+- **0%-Bounce Outlook Mail Automation ([`outreach/`](intelcore/outreach/)):** Dispatches personalized outreach campaigns through **Microsoft Graph API (OAuth2 Device Login)** or **Outlook / M365 STARTTLS SMTP**, strictly gated by `Email_SMTP_Verification`, rate-limited with random jitter, and backed by an idempotent SQLite sent & suppression ledger.
+
+---
+
+## Outlook / Microsoft 365 Email Automation Setup
+
+### Method A: Microsoft Graph API via OAuth2 (Recommended — Works with MFA/2FA)
+
+1. Sign in to [Microsoft Entra / Azure Portal](https://entra.microsoft.com/) → **App registrations → New registration**.
+2. Choose **Accounts in any organizational directory and personal Microsoft accounts** (supports both `@outlook.com`/`@hotmail.com` and M365).
+3. Under **Authentication → Advanced settings**, set **Allow public client flows = Yes**.
+4. Under **API permissions**, add **Microsoft Graph → Delegated**: `User.Read`, `Mail.Send`, `offline_access`.
+5. Export your Application (client) ID in `.env` (`INTELCORE_OUTLOOK_CLIENT_ID=...`) and authorize once:
+
+```bash
+intelcore auth-outlook
+```
+
+### Method B: Outlook / M365 SMTP Fallback (`STARTTLS` Port 587)
+
+Set `INTELCORE_SMTP_HOST=smtp.office365.com` (or `smtp-mail.outlook.com`), `INTELCORE_SMTP_USER`, and `INTELCORE_SMTP_PASSWORD` in `.env`, then pass `--provider smtp`.
+
+### Running Campaigns Safely (Dry-Run First)
+
+```bash
+# Preview eligible recipients (skips bounces, timeouts, suppressions, duplicates)
+intelcore send-outreach \
+  --input exports/Verified_Leads.xlsx \
+  --sheet All_Outreach_Ready \
+  --campaign-id campus_drive_q1 \
+  --subject "Partnership Opportunity with {College_Name}" \
+  --body "{Recipient_Greeting}\nWe would love to collaborate for your {Verified_Target_Courses} students."
+
+# Execute live dispatch once preview looks clean
+intelcore send-outreach ... --live --limit 30
+
+# Monitor campaign ledger & manage opt-outs
+intelcore outreach-status --campaign-id campus_drive_q1
+intelcore suppress-email optout@domain.edu --reason unsubscribe
+```
 
 ---
 

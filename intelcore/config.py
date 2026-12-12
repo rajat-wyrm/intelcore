@@ -1,7 +1,7 @@
 """
 IntelCore Global Configuration.
 Centralized settings for discovery engines, crawlers, native Rust SMTP verification,
-storage databases, exports, and rate-limiting thresholds.
+Outlook outreach automation, storage databases, exports, and rate-limiting thresholds.
 All paths default relative to the repository root and can be overridden via environment variables.
 """
 
@@ -37,6 +37,20 @@ def resolve_reacher_bin() -> str:
 
 
 REACHER_RUST_BIN = resolve_reacher_bin()
+
+# Outlook / Microsoft 365 Outreach Automation
+OUTLOOK_CLIENT_ID = os.getenv("INTELCORE_OUTLOOK_CLIENT_ID", "")
+OUTLOOK_TENANT_ID = os.getenv("INTELCORE_OUTLOOK_TENANT_ID", "common")
+OUTLOOK_TOKEN_PATH = os.getenv(
+    "INTELCORE_OUTLOOK_TOKEN_PATH",
+    os.path.join(DATA_DIR, "outlook_tokens.json"),
+)
+
+# Outlook SMTP Fallback (smtp.office365.com or smtp-mail.outlook.com)
+SMTP_HOST = os.getenv("INTELCORE_SMTP_HOST", "smtp.office365.com")
+SMTP_PORT = int(os.getenv("INTELCORE_SMTP_PORT", "587"))
+SMTP_USER = os.getenv("INTELCORE_SMTP_USER", "")
+SMTP_PASSWORD = os.getenv("INTELCORE_SMTP_PASSWORD", "")
 
 # Operational Thresholds
 DEFAULT_TIMEOUT = float(os.getenv("INTELCORE_TIMEOUT", "6.0"))

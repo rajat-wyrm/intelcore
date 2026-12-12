@@ -3,8 +3,8 @@ IntelCore: Autonomous Web Intelligence & Data Acquisition Engine.
 Sales Operating System Core Subsystem.
 """
 
-__version__ = "2.0.0"
-__author__ = "IntelCore Data Engineering Team"
+__version__ = "2.1.0"
+__author__ = "Rajat Kumar (rajat-wyrm)"
 
 from intelcore.pipeline.master_data_engineering_pipeline import MasterDataEngineeringPipeline
 from intelcore.pipeline.orchestrator import IntelCoreOrchestrator
@@ -13,6 +13,7 @@ from intelcore.pipeline.exporter import MasterExporter
 from intelcore.discovery.searxng_engine import SearxngEngine
 from intelcore.verification.reacher_engine import ReacherEngine
 from intelcore.verification.phone_validator import PhoneValidator
+from intelcore.outreach import OutlookGraphClient, OutlookSmtpClient, OutreachCampaignRunner
 
 __all__ = [
     "MasterDataEngineeringPipeline",
@@ -21,5 +22,8 @@ __all__ = [
     "MasterExporter",
     "SearxngEngine",
     "ReacherEngine",
-    "PhoneValidator"
+    "PhoneValidator",
+    "OutlookGraphClient",
+    "OutlookSmtpClient",
+    "OutreachCampaignRunner",
 ]
